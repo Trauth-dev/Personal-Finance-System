@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -35,6 +35,7 @@ type CajaDestino = {
   banco: string | null
   moneda: string | null
   color: string | null
+  created_at: string | null
 }
 
 export function IngresoForm() {
@@ -55,6 +56,11 @@ export function IngresoForm() {
   const [isExpanded, setIsExpanded] = useState(true)
   const [cajasDestino, setCajasDestino] = useState<CajaDestino[]>([])
   const [destinoCajaId, setDestinoCajaId] = useState<string>("")
+  const destinoElegidoManualmente = useRef(false)
+  const elegirDestino = (cajaId: string) => {
+    destinoElegidoManualmente.current = true
+    setDestinoCajaId(cajaId)
+  }
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
   const [editingCategoryName, setEditingCategoryName] = useState("")
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -66,6 +72,7 @@ export function IngresoForm() {
     if (perfilActual?.id) {
       loadCategorias()
       if (ingresoFeatures.destinoIngreso) {
+        destinoElegidoManualmente.current = false
         loadCajasDestino()
       }
     }
@@ -135,11 +142,23 @@ export function IngresoForm() {
       const supabase = createClient()
       const { data } = await supabase
         .from("cajas_ahorro")
-        .select("id, nombre, monto_actual, tipo_cuenta, banco, moneda, color")
+        .select("id, nombre, monto_actual, tipo_cuenta, banco, moneda, color, created_at")
         .eq("perfil_id", perfilActual.id)
         .eq("activa", true)
         .order("nombre")
-      if (data) setCajasDestino(data)
+      if (data) {
+        setCajasDestino(data)
+        // Sin elección manual, se propone la caja creada más recientemente
+        // (con una sola caja, esa misma). El usuario puede cambiarla.
+        if (!destinoElegidoManualmente.current) {
+          const masReciente = data.reduce<CajaDestino | null>(
+            (actual, caja) =>
+              !actual || (caja.created_at ?? "") > (actual.created_at ?? "") ? caja : actual,
+            null,
+          )
+          setDestinoCajaId(masReciente?.id ?? "")
+        }
+      }
     } catch {
       setCajasDestino([])
     }
@@ -336,9 +355,9 @@ export function IngresoForm() {
       setSuccess(true)
       setMonto("")
       setFecha(getTodayDate())
-      setDestinoCajaId("")
+      destinoElegidoManualmente.current = false
 
-      // Recargar cajas para reflejar el nuevo saldo inmediatamente
+      // Recargar cajas para reflejar el nuevo saldo y volver a proponer la caja por defecto
       await loadCajasDestino()
 
       setTimeout(() => {
@@ -558,7 +577,7 @@ export function IngresoForm() {
                   {/* Opcion sin destino */}
                   <button
                     type="button"
-                    onClick={() => setDestinoCajaId("")}
+                    onClick={() => elegirDestino("")}
                     className={`w-full p-3 rounded-lg border-2 transition-all text-left flex items-center gap-3 ${
                       !destinoCajaId
                         ? "border-blue-400 bg-blue-500/20"
@@ -589,7 +608,7 @@ export function IngresoForm() {
                       <button
                         key={caja.id}
                         type="button"
-                        onClick={() => setDestinoCajaId(caja.id)}
+                        onClick={() => elegirDestino(caja.id)}
                         className={`w-full p-3 rounded-lg border-2 transition-all text-left flex items-center justify-between ${
                           isSelected
                             ? "border-blue-400 bg-blue-500/20 shadow-lg shadow-blue-500/10"
