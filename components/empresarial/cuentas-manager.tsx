@@ -15,6 +15,8 @@ import { toast } from "sonner"
 import { format, differenceInCalendarDays, parseISO } from "date-fns"
 import { formatMoney } from "@/lib/currency"
 import { registrarPago, mensajeError } from "@/lib/empresarial/operaciones"
+import { CajaSelect, cajaEfectiva, cajaParaGuardar, useCajasPerfil } from "@/components/empresarial/caja-select"
+import { hoyPy } from "@/lib/fecha-py"
 
 interface Cuenta {
   id: string
@@ -82,6 +84,10 @@ export function CuentasManager() {
   const [desde, setDesde] = useState("")
   const [hasta, setHasta] = useState("")
 
+  const { data: cajas, mutate: recargarCajas } = useCajasPerfil(perfilActual?.id)
+  const [cajaElegida, setCajaElegida] = useState<string | null>(null)
+  const cajaSeleccionada = cajaEfectiva(cajaElegida, cajas)
+
   useEffect(() => {
     if (perfilActual?.id) cargarCuentas()
   }, [perfilActual?.id])
@@ -137,9 +143,10 @@ export function CuentasManager() {
 
   const marcarPagado = async (tabla: "ventas" | "compras", id: string) => {
     try {
-      await registrarPago(tabla === "ventas" ? "venta" : "compra", id, format(new Date(), "yyyy-MM-dd"))
-      toast.success(tabla === "ventas" ? "Cobro registrado en caja" : "Pago registrado en caja")
+      await registrarPago(tabla === "ventas" ? "venta" : "compra", id, hoyPy(), cajaParaGuardar(cajaSeleccionada))
+      toast.success(tabla === "ventas" ? "Cobro registrado" : "Pago registrado")
       cargarCuentas()
+      recargarCajas()
     } catch (error) {
       console.error("Error al registrar pago:", error)
       toast.error(mensajeError(error, "No se pudo registrar el pago"))
@@ -401,6 +408,16 @@ export function CuentasManager() {
           )}
         </CardContent>
       </Card>
+
+      <div className="max-w-md">
+        <CajaSelect
+          id="caja_cuentas"
+          label="Caja para registrar cobros y pagos"
+          cajas={cajas}
+          value={cajaSeleccionada}
+          onChange={setCajaElegida}
+        />
+      </div>
 
       <Tabs defaultValue="cobrar" className="space-y-4">
         <TabsList className="grid w-full grid-cols-2">

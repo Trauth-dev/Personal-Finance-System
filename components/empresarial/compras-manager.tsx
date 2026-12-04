@@ -24,9 +24,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge"
 import { Plus, Search, Edit, Trash2, ShoppingBag } from "lucide-react"
 import { toast } from "sonner"
-import { format } from "date-fns"
+import { format, parseISO } from "date-fns"
 import { formatMoney } from "@/lib/currency"
 import { guardarCompra, eliminarCompra, mensajeError, type EstadoPago } from "@/lib/empresarial/operaciones"
+import { CajaSelect, SIN_CAJA, cajaEfectiva, cajaParaGuardar, useCajasPerfil } from "@/components/empresarial/caja-select"
+import { hoyPy } from "@/lib/fecha-py"
 
 const SIN_PROVEEDOR = "none"
 
@@ -49,6 +51,7 @@ interface Compra {
   estado_pago: string
   fecha_pago: string | null
   fecha_vencimiento: string | null
+  caja_id: string | null
   created_at: string
 }
 
@@ -83,7 +86,9 @@ export function ComprasManager() {
   const [editingCompra, setEditingCompra] = useState<Compra | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   useAbrirNuevo(() => setIsDialogOpen(true), !!perfilActual)
+  const { data: cajas, mutate: recargarCajas } = useCajasPerfil(perfilActual?.id)
 
+  // caja_id null = sin elección manual (se propone la caja más reciente).
   const [formData, setFormData] = useState({
     destino: "producto" as Destino,
     item_id: "",
@@ -91,11 +96,13 @@ export function ComprasManager() {
     proveedor_id: SIN_PROVEEDOR,
     cantidad: "",
     costo_unitario: "",
-    fecha: format(new Date(), "yyyy-MM-dd"),
+    fecha: hoyPy(),
     notas: "",
     estado_pago: "pagado",
     fecha_vencimiento: "",
+    caja_id: null as string | null,
   })
+  const cajaSeleccionada = cajaEfectiva(formData.caja_id, cajas)
 
   useEffect(() => {
     if (perfilActual) {
@@ -234,7 +241,9 @@ export function ComprasManager() {
         estadoPago: formData.estado_pago as EstadoPago,
         fechaVencimiento: formData.fecha_vencimiento,
         notas: formData.notas,
+        cajaId: cajaParaGuardar(cajaSeleccionada),
       })
+      recargarCajas()
 
       toast.success(
         editingCompra
@@ -268,6 +277,7 @@ export function ComprasManager() {
       notas: compra.notas || "",
       estado_pago: compra.estado_pago || "pagado",
       fecha_vencimiento: compra.fecha_vencimiento || "",
+      caja_id: compra.caja_id ?? SIN_CAJA,
     })
     setIsDialogOpen(true)
   }
@@ -277,6 +287,7 @@ export function ComprasManager() {
 
     try {
       await eliminarCompra(id)
+      recargarCajas()
       toast.success("Compra eliminada y stock revertido")
       cargarDatos()
     } catch (error) {
@@ -293,10 +304,11 @@ export function ComprasManager() {
       proveedor_id: SIN_PROVEEDOR,
       cantidad: "",
       costo_unitario: "",
-      fecha: format(new Date(), "yyyy-MM-dd"),
+      fecha: hoyPy(),
       notas: "",
       estado_pago: "pagado",
       fecha_vencimiento: "",
+      caja_id: null,
     })
     setEditingCompra(null)
   }
@@ -307,12 +319,9 @@ export function ComprasManager() {
       c.proveedor_nombre.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
-  const now = new Date()
+  const mesActual = hoyPy().slice(0, 7)
   const totalMes = compras
-    .filter((c) => {
-      const f = new Date(c.fecha)
-      return f.getMonth() === now.getMonth() && f.getFullYear() === now.getFullYear()
-    })
+    .filter((c) => c.fecha.startsWith(mesActual))
     .reduce((sum, c) => sum + Number(c.total), 0)
   const totalHistorico = compras.reduce((sum, c) => sum + Number(c.total), 0)
 
@@ -542,6 +551,17 @@ export function ComprasManager() {
                     </Select>
                   </div>
 
+                  {formData.estado_pago === "pagado" && (
+                    <CajaSelect
+                      id="caja_compra"
+                      label="Caja de donde sale el pago"
+                      cajas={cajas}
+                      value={cajaSeleccionada}
+                      onChange={(valor) => setFormData({ ...formData, caja_id: valor })}
+                      montoSalida={calcularTotal()}
+                    />
+                  )}
+
                   {formData.estado_pago === "pendiente" && (
                     <div className="space-y-2">
                       <Label htmlFor="fecha_vencimiento">Fecha de vencimiento del pago</Label>
@@ -638,7 +658,7 @@ export function ComprasManager() {
                       <TableCell>{compra.cantidad}</TableCell>
                       <TableCell>{formatMoney(compra.costo_unitario)}</TableCell>
                       <TableCell className="font-semibold">{formatMoney(compra.total)}</TableCell>
-                      <TableCell>{format(new Date(compra.fecha), "dd/MM/yyyy")}</TableCell>
+                      <TableCell>{format(parseISO(compra.fecha), "dd/MM/yyyy")}</TableCell>
                       <TableCell>
                         {compra.estado_pago === "pendiente" ? (
                           <Badge variant="outline" className="border-amber-500/40 text-amber-600 dark:text-amber-400">

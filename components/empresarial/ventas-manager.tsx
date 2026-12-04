@@ -28,6 +28,8 @@ import { format } from "date-fns"
 import { es } from "date-fns/locale"
 import Link from "next/link"
 import { guardarVenta, eliminarVenta, mensajeError, type EstadoPago } from "@/lib/empresarial/operaciones"
+import { CajaSelect, SIN_CAJA, cajaEfectiva, cajaParaGuardar, useCajasPerfil } from "@/components/empresarial/caja-select"
+import { hoyPy } from "@/lib/fecha-py"
 
 const CLIENTE_MANUAL = "manual"
 
@@ -53,6 +55,7 @@ interface Venta {
   estado_pago: string
   fecha_pago: string | null
   fecha_vencimiento: string | null
+  caja_id: string | null
   inventario?: {
     nombre: string
   }
@@ -77,19 +80,22 @@ export function VentasManager() {
   const [clientes, setClientes] = useState<ClienteCrm[]>([])
   const [isSaving, setIsSaving] = useState(false)
   useAbrirNuevo(() => setIsDialogOpen(true), !!perfilActual)
+  const { data: cajas, mutate: recargarCajas } = useCajasPerfil(perfilActual?.id)
 
-  // Form state
+  // Form state. caja_id null = sin elección manual (se propone la caja más reciente).
   const [formData, setFormData] = useState({
     producto_id: "",
     cantidad: "",
     precio_unitario: "",
     cliente_id: CLIENTE_MANUAL,
     cliente_nombre: "",
-    fecha: format(new Date(), "yyyy-MM-dd"),
+    fecha: hoyPy(),
     notas: "",
     estado_pago: "pagado",
     fecha_vencimiento: "",
+    caja_id: null as string | null,
   })
+  const cajaSeleccionada = cajaEfectiva(formData.caja_id, cajas)
 
   useEffect(() => {
     if (perfilActual) {
@@ -212,7 +218,9 @@ export function VentasManager() {
         clienteId: formData.cliente_id !== CLIENTE_MANUAL ? formData.cliente_id : null,
         clienteNombre: formData.cliente_nombre,
         notas: formData.notas,
+        cajaId: cajaParaGuardar(cajaSeleccionada),
       })
+      recargarCajas()
 
       toast.success(
         editingVenta
@@ -244,6 +252,7 @@ export function VentasManager() {
       notas: venta.notas || "",
       estado_pago: venta.estado_pago || "pagado",
       fecha_vencimiento: venta.fecha_vencimiento || "",
+      caja_id: venta.caja_id ?? SIN_CAJA,
     })
     setIsDialogOpen(true)
   }
@@ -253,6 +262,7 @@ export function VentasManager() {
 
     try {
       await eliminarVenta(id)
+      recargarCajas()
       toast.success("Venta eliminada y stock repuesto")
       cargarDatos()
     } catch (error) {
@@ -268,10 +278,11 @@ export function VentasManager() {
       precio_unitario: "",
       cliente_id: CLIENTE_MANUAL,
       cliente_nombre: "",
-      fecha: format(new Date(), "yyyy-MM-dd"),
+      fecha: hoyPy(),
       notas: "",
       estado_pago: "pagado",
       fecha_vencimiento: "",
+      caja_id: null,
     })
     setEditingVenta(null)
   }
@@ -283,7 +294,7 @@ export function VentasManager() {
   )
 
   const totalVentas = ventas.reduce((sum, v) => sum + v.total, 0)
-  const ventasHoy = ventas.filter((v) => v.fecha === format(new Date(), "yyyy-MM-dd"))
+  const ventasHoy = ventas.filter((v) => v.fecha === hoyPy())
   const totalVentasHoy = ventasHoy.reduce((sum, v) => sum + v.total, 0)
 
   // Estado de stock del producto seleccionado (para el aviso en el formulario)
@@ -466,6 +477,18 @@ export function VentasManager() {
                         </SelectContent>
                       </Select>
                     </div>
+
+                    {formData.estado_pago === "pagado" && (
+                      <div className="md:col-span-2">
+                        <CajaSelect
+                          id="caja_venta"
+                          label="Caja donde entra el cobro"
+                          cajas={cajas}
+                          value={cajaSeleccionada}
+                          onChange={(valor) => setFormData({ ...formData, caja_id: valor })}
+                        />
+                      </div>
+                    )}
 
                     {formData.estado_pago === "pendiente" && (
                       <div className="space-y-2 md:col-span-2">
