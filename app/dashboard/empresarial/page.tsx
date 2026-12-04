@@ -20,16 +20,13 @@ import { DashboardHeader } from "@/components/dashboard-header"
 import { KpiCard } from "@/components/empresarial/panel/kpi-card"
 import { AccesoCard } from "@/components/empresarial/panel/acceso-card"
 import { createClient } from "@/lib/supabase/server"
+import { ultimosMesesPy } from "@/lib/fecha-py"
 
 export const revalidate = 0
 
 const MESES_SERIE = 6
 
 type FilaMonto = { fecha: string; monto?: number | null; total?: number | null }
-
-function claveMes(fecha: Date) {
-  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}`
-}
 
 function sumarPorMes(filas: FilaMonto[] | null, meses: string[], campo: "monto" | "total") {
   const totales = new Map(meses.map((m) => [m, 0]))
@@ -75,28 +72,34 @@ export default async function PanelEmpresarialPage() {
     )
   }
 
-  const hoy = new Date()
-  const meses = Array.from({ length: MESES_SERIE }, (_, i) =>
-    claveMes(new Date(hoy.getFullYear(), hoy.getMonth() - (MESES_SERIE - 1 - i), 1)),
-  )
+  const meses = ultimosMesesPy(MESES_SERIE)
   const desde = `${meses[0]}-01`
+  // Incluye operaciones viejas cobradas/pagadas dentro de la ventana, para excluir su movimiento de caja.
+  const filtroOperaciones = `fecha.gte.${desde},fecha_pago.gte.${desde}`
 
-  const [ingresosRes, egresosRes, ventasPendRes, comprasPendRes, inventarioRes] = await Promise.all([
-    supabase.from("ingresos").select("fecha, monto").eq("perfil_id", perfil.id).gte("fecha", desde),
-    supabase.from("egresos").select("fecha, monto").eq("perfil_id", perfil.id).gte("fecha", desde),
-    supabase.from("ventas").select("fecha, total").eq("perfil_id", perfil.id).eq("estado_pago", "pendiente").gte("fecha", desde),
-    supabase.from("compras").select("fecha, total").eq("perfil_id", perfil.id).eq("estado_pago", "pendiente").gte("fecha", desde),
+  const [ingresosRes, egresosRes, ventasRes, comprasRes, inventarioRes] = await Promise.all([
+    supabase.from("ingresos").select("id, fecha, monto").eq("perfil_id", perfil.id).gte("fecha", desde),
+    supabase.from("egresos").select("id, fecha, monto").eq("perfil_id", perfil.id).gte("fecha", desde),
+    supabase.from("ventas").select("fecha, total, ingreso_id").eq("perfil_id", perfil.id).or(filtroOperaciones),
+    supabase.from("compras").select("fecha, total, egreso_id").eq("perfil_id", perfil.id).or(filtroOperaciones),
     supabase.from("inventario").select("nombre, stock_actual, stock_minimo").eq("perfil_id", perfil.id).eq("activo", true),
   ])
 
-  // Ingresos/costos del mes = movimientos de caja + ventas/compras pendientes (devengado).
+  const ventas = ventasRes.data ?? []
+  const compras = comprasRes.data ?? []
+  const ingresosDeVentas = new Set(ventas.map((v) => v.ingreso_id).filter(Boolean))
+  const egresosDeCompras = new Set(compras.map((c) => c.egreso_id).filter(Boolean))
+
+  // Flujo de caja: lo que efectivamente entró y salió en cada mes.
   const cobrado = sumarPorMes(ingresosRes.data, meses, "monto")
   const pagado = sumarPorMes(egresosRes.data, meses, "monto")
-  const porCobrar = sumarPorMes(ventasPendRes.data, meses, "total")
-  const porPagar = sumarPorMes(comprasPendRes.data, meses, "total")
 
-  const ingresos = cobrado.map((v, i) => v + porCobrar[i])
-  const costos = pagado.map((v, i) => v + porPagar[i])
+  // Resultado del mes (devengado): cada venta/compra cuenta en el mes en que se hizo,
+  // aunque se cobre o pague después; así los meses cerrados no cambian.
+  const otrosIngresos = (ingresosRes.data ?? []).filter((i) => !ingresosDeVentas.has(i.id))
+  const otrosEgresos = (egresosRes.data ?? []).filter((e) => !egresosDeCompras.has(e.id))
+  const ingresos = sumarPorMes(otrosIngresos, meses, "monto").map((v, i) => v + sumarPorMes(ventas, meses, "total")[i])
+  const costos = sumarPorMes(otrosEgresos, meses, "monto").map((v, i) => v + sumarPorMes(compras, meses, "total")[i])
   const utilidad = ingresos.map((v, i) => v - costos[i])
   const flujo = cobrado.map((v, i) => v - pagado[i])
   const ultimo = MESES_SERIE - 1

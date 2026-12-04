@@ -15,6 +15,8 @@ export interface VentaInput {
   clienteId?: string | null
   clienteNombre?: string | null
   notas?: string | null
+  /** Caja donde entra el cobro (solo si está cobrada). */
+  cajaId?: string | null
 }
 
 export interface CompraInput {
@@ -30,6 +32,8 @@ export interface CompraInput {
   estadoPago: EstadoPago
   fechaVencimiento?: string | null
   notas?: string | null
+  /** Caja de donde sale el pago (solo si está pagada). */
+  cajaId?: string | null
 }
 
 async function ejecutar<T>(fn: string, args: Record<string, unknown>): Promise<T> {
@@ -56,6 +60,7 @@ export function guardarVenta(v: VentaInput) {
     p_cliente_id: v.clienteId || null,
     p_cliente_nombre: v.clienteNombre || null,
     p_notas: v.notas || null,
+    p_caja_id: v.estadoPago === "pagado" ? v.cajaId || null : null,
   })
 }
 
@@ -81,6 +86,7 @@ export function guardarCompra(c: CompraInput) {
     p_estado_pago: c.estadoPago,
     p_fecha_vencimiento: c.estadoPago === "pendiente" ? c.fechaVencimiento || null : null,
     p_notas: c.notas || null,
+    p_caja_id: c.estadoPago === "pagado" ? c.cajaId || null : null,
   })
 }
 
@@ -89,8 +95,8 @@ export function eliminarCompra(id: string) {
 }
 
 /** Cobra una venta pendiente o paga una compra pendiente y lo registra en caja. */
-export function registrarPago(tipo: "venta" | "compra", id: string, fecha: string) {
-  return ejecutar<void>("emp_registrar_pago", { p_tipo: tipo, p_id: id, p_fecha: fecha })
+export function registrarPago(tipo: "venta" | "compra", id: string, fecha: string, cajaId?: string | null) {
+  return ejecutar<void>("emp_registrar_pago", { p_tipo: tipo, p_id: id, p_fecha: fecha, p_caja_id: cajaId || null })
 }
 
 export function mensajeError(error: unknown, fallback: string) {
