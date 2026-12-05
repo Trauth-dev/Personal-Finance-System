@@ -19,7 +19,11 @@ export async function updateSession(request: NextRequest) {
   const isPublicRoute =
     request.nextUrl.pathname === "/" ||
     request.nextUrl.pathname.startsWith("/auth") ||
-    request.nextUrl.pathname === "/api/bancard/confirmacion"
+    request.nextUrl.pathname === "/api/bancard/confirmacion" ||
+    // El cron de recordatorios valida un secreto propio; sw.js y el manifest los pide el navegador sin sesión.
+    request.nextUrl.pathname === "/api/cron/recordatorios" ||
+    request.nextUrl.pathname === "/sw.js" ||
+    request.nextUrl.pathname === "/manifest.webmanifest"
 
   if (isPublicRoute) {
     return supabaseResponse

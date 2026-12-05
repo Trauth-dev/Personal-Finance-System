@@ -1,7 +1,9 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import { useSearchParams } from "next/navigation"
 import { createBrowserClient } from "@supabase/ssr"
+import { RecordatoriosPush } from "@/components/personal/recordatorios-push"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -78,6 +80,7 @@ interface HabitoRecurrente {
   intervalo_dias: number
   fecha_inicio: string
   fecha_fin: string | null
+  hora: string | null
   color: string
   icono: string
   activo: boolean
@@ -113,9 +116,8 @@ const getParaguayDateString = () => {
   return `${y}-${m}-${day}`
 }
 
-// Las tareas diarias se conservan hoy + 5 días; luego se eliminan solas salvo que el usuario extienda el plazo.
-const DIAS_RETENCION_TAREAS = 5
-const OPCIONES_EXTENSION_DIAS = [7, 15, 30]
+// Las tareas pendientes nunca se borran solas; las tachadas se eliminan 5 días después de completarse.
+const DIAS_RETENCION_TACHADAS = 5
 
 type TareaDiaria = {
   id: string
@@ -123,8 +125,13 @@ type TareaDiaria = {
   completada: boolean
   prioridad: string
   fecha_limite: string
-  conservar_hasta?: string | null
+  hora?: string | null
+  completada_at?: string | null
 }
+
+const formatHora = (hora?: string | null) => (hora ? hora.slice(0, 5) : null)
+const compararPorHora = (a?: string | null, b?: string | null) => (a ?? "99:99").localeCompare(b ?? "99:99")
+const fechaParaguayDeISO = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Asuncion" })
 
 const sumarDiasAFecha = (fechaStr: string, dias: number) => {
   const d = new Date(`${fechaStr}T12:00:00`)
@@ -135,10 +142,10 @@ const sumarDiasAFecha = (fechaStr: string, dias: number) => {
 const diasEntreFechas = (desde: string, hasta: string) =>
   Math.round((new Date(`${hasta}T12:00:00`).getTime() - new Date(`${desde}T12:00:00`).getTime()) / 86_400_000)
 
-const getExpiracionTarea = (tarea: TareaDiaria) => {
-  const plazoEstandar = sumarDiasAFecha(tarea.fecha_limite, DIAS_RETENCION_TAREAS)
-  return tarea.conservar_hasta && tarea.conservar_hasta > plazoEstandar ? tarea.conservar_hasta : plazoEstandar
-}
+const getEliminacionTachada = (tarea: TareaDiaria) =>
+  tarea.completada
+    ? sumarDiasAFecha(fechaParaguayDeISO(tarea.completada_at ?? new Date().toISOString()), DIAS_RETENCION_TACHADAS)
+    : null
 
 const formatFechaCorta = (fechaStr: string) =>
   new Date(`${fechaStr}T12:00:00`).toLocaleDateString("es-ES", { day: "numeric", month: "short" })
@@ -151,11 +158,7 @@ const describirExpiracion = (expiracion: string, hoy: string) => {
   return { texto: `Se elimina en ${dias} días`, tono: "normal" as const }
 }
 
-const TONO_EXPIRACION_CLASES = {
-  urgente: "text-red-600 bg-red-500/10 border-red-500/30",
-  aviso: "text-amber-600 bg-amber-500/10 border-amber-500/30",
-  normal: "text-muted-foreground bg-muted/40 border-border",
-} as const
+const TABS_VALIDAS = ["tareas", "habitos", "recurrentes", "metas"]
 
 const COLORES_HABITOS = [
   "#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", 
@@ -178,9 +181,12 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
   const [tareasMetas, setTareasMetas] = useState<TareaMeta[]>([])
   const [tareasDelDia, setTareasDelDia] = useState<TareaDiaria[]>([])
   const [tareasPorFecha, setTareasPorFecha] = useState<Record<string, TareaDiaria[]>>({})
-  const [extendiendoTareas, setExtendiendoTareas] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState("tareas")
+  const searchParams = useSearchParams()
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = searchParams.get("tab")
+    return tab && TABS_VALIDAS.includes(tab) ? tab : "tareas"
+  })
   const [userId, setUserId] = useState<string | null>(null)
   
   // Estados para hábitos recurrentes (Tareas Programadas)
@@ -198,12 +204,14 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
     intervalo_dias: 1,
     fecha_inicio: getParaguayDateString(),
     fecha_fin: "",
+    hora: "",
   })
+  const [editandoRecurrente, setEditandoRecurrente] = useState<HabitoRecurrente | null>(null)
   
   // Estados para tareas del día
   const [showTareaModal, setShowTareaModal] = useState(false)
-  const [editingTarea, setEditingTarea] = useState<{id: string, titulo: string, completada: boolean, prioridad: string} | null>(null)
-  const [tareaForm, setTareaForm] = useState({ titulo: "", prioridad: "media" })
+  const [editingTarea, setEditingTarea] = useState<TareaDiaria | null>(null)
+  const [tareaForm, setTareaForm] = useState({ titulo: "", prioridad: "media", hora: "" })
   const [deletingTarea, setDeletingTarea] = useState<string | null>(null)
   
   // Estados para modales
@@ -252,25 +260,23 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
       if (user) setUserId(user.id)
       
       const hoy = getParaguayDate()
-      const hace5Dias = new Date(hoy)
-      hace5Dias.setDate(hoy.getDate() - DIAS_RETENCION_TAREAS)
-      
       const hoyStr = getParaguayDateString()
-      const hace5DiasStr = formatDate(hace5Dias)
+      const limiteTachadas = new Date(Date.now() - DIAS_RETENCION_TACHADAS * 86_400_000).toISOString()
       
-      // Eliminar tareas diarias vencidas: plazo estándar cumplido sin extensión, o extensión ya vencida
+      // Solo se borran las tachadas hace más de 5 días; las pendientes quedan hasta que el usuario las complete o elimine.
       await supabase.from("tareas_meta")
         .delete()
         .eq("perfil_id", perfilId)
         .is("meta_id", null)
-        .or(`and(conservar_hasta.is.null,fecha_limite.lt.${hace5DiasStr}),and(conservar_hasta.lt.${hoyStr},fecha_limite.lt.${hace5DiasStr})`)
+        .eq("completada", true)
+        .lt("completada_at", limiteTachadas)
       
       const [metasRes, habitosRes, registrosRes, tareasMetaRes, tareasUltimos5DiasRes] = await Promise.all([
         supabase.from("metas").select("*").eq("perfil_id", perfilId).order("created_at", { ascending: false }),
         supabase.from("habitos").select("*").eq("perfil_id", perfilId).eq("activo", true).order("created_at", { ascending: true }),
         supabase.from("registro_habitos").select("*").gte("fecha", getStartOfMonth(currentDate)).lte("fecha", getEndOfMonth(currentDate)),
         supabase.from("tareas_meta").select("*").order("orden", { ascending: true }),
-        supabase.from("tareas_meta").select("*").eq("perfil_id", perfilId).is("meta_id", null).lte("fecha_limite", hoyStr).or(`fecha_limite.gte.${hace5DiasStr},conservar_hasta.gte.${hoyStr}`).order("fecha_limite", { ascending: false })
+        supabase.from("tareas_meta").select("*").eq("perfil_id", perfilId).is("meta_id", null).lte("fecha_limite", hoyStr).or(`completada.eq.false,completada_at.gte."${limiteTachadas}"`).order("fecha_limite", { ascending: false })
       ])
       
       if (metasRes.data) setMetas(metasRes.data)
@@ -651,31 +657,6 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
     }
   }
   
-  const extenderPlazoTareas = async (tareas: TareaDiaria[], dias: number, claveCarga: string) => {
-    if (tareas.length === 0) return
-    setExtendiendoTareas(claveCarga)
-    try {
-      const hoy = getParaguayDateString()
-      const resultados = await Promise.all(
-        tareas.map((tarea) => {
-          const expiracionActual = getExpiracionTarea(tarea)
-          const base = expiracionActual > hoy ? expiracionActual : hoy
-          return supabase
-            .from("tareas_meta")
-            .update({ conservar_hasta: sumarDiasAFecha(base, dias) })
-            .eq("id", tarea.id)
-        })
-      )
-      const fallo = resultados.find((r) => r.error)
-      if (fallo?.error) throw fallo.error
-      await cargarDatos()
-    } catch (error) {
-      console.error("Error extendiendo plazo de tareas:", error)
-    } finally {
-      setExtendiendoTareas(null)
-    }
-  }
-
   // Eliminar tarea
   const eliminarTarea = async (tareaId: string, metaId: string) => {
     try {
@@ -720,25 +701,56 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
       if (!userId) return
       
       const fechaInicio = habitoRecurrenteForm.fecha_inicio || getParaguayDateString()
-      const { error } = await supabase.from("habitos_recurrentes").insert({
-        perfil_id: perfilId,
-        user_id: userId,
-        nombre: habitoRecurrenteForm.nombre,
+      const datos = {
+        nombre: habitoRecurrenteForm.nombre.trim(),
         descripcion: habitoRecurrenteForm.descripcion || null,
         intervalo_dias: habitoRecurrenteForm.intervalo_dias,
         fecha_inicio: fechaInicio,
         fecha_fin: habitoRecurrenteForm.fecha_fin || null,
-        proxima_ocurrencia: fechaInicio,
-      })
+        hora: habitoRecurrenteForm.hora || null,
+      }
+      const { error } = editandoRecurrente
+        ? await supabase.from("habitos_recurrentes").update(datos).eq("id", editandoRecurrente.id)
+        : await supabase.from("habitos_recurrentes").insert({
+            ...datos,
+            perfil_id: perfilId,
+            user_id: userId,
+            proxima_ocurrencia: fechaInicio,
+          })
       
       if (error) throw error
       
       setShowHabitoRecurrenteModal(false)
-      setHabitoRecurrenteForm({ nombre: "", descripcion: "", intervalo_dias: 1, fecha_inicio: getParaguayDateString(), fecha_fin: "" })
+      setEditandoRecurrente(null)
       cargarDatos()
     } catch (error) {
       console.error("Error guardando hábito recurrente:", error)
     }
+  }
+
+  const abrirNuevaRecurrente = () => {
+    setEditandoRecurrente(null)
+    setHabitoRecurrenteForm({ nombre: "", descripcion: "", intervalo_dias: 1, fecha_inicio: getParaguayDateString(), fecha_fin: "", hora: "" })
+    setShowHabitoRecurrenteModal(true)
+  }
+
+  const abrirEdicionRecurrente = (tarea: HabitoRecurrente) => {
+    setEditandoRecurrente(tarea)
+    setHabitoRecurrenteForm({
+      nombre: tarea.nombre,
+      descripcion: tarea.descripcion ?? "",
+      intervalo_dias: tarea.intervalo_dias,
+      fecha_inicio: tarea.fecha_inicio,
+      fecha_fin: tarea.fecha_fin ?? "",
+      hora: formatHora(tarea.hora) ?? "",
+    })
+    setShowHabitoRecurrenteModal(true)
+  }
+
+  const abrirNuevaTarea = () => {
+    setEditingTarea(null)
+    setTareaForm({ titulo: "", prioridad: "media", hora: "" })
+    setShowTareaModal(true)
   }
   
   const toggleTareaProgramada = async (habitoId: string, fecha: string, completado: boolean) => {
@@ -1131,6 +1143,8 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
         </Card>
       </div>
       
+      <RecordatoriosPush />
+
       {/* Tabs principales */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="grid w-full grid-cols-4 bg-muted/50 h-auto p-1">
@@ -1160,7 +1174,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
         <TabsContent value="tareas" className="space-y-4">
           {/* Botón para nueva tarea */}
           <div className="flex justify-end">
-            <Button onClick={() => { setTareaForm({ titulo: "", prioridad: "media" }); setEditingTarea(null); setShowTareaModal(true); }} className="bg-blue-600 hover:bg-blue-700">
+            <Button onClick={abrirNuevaTarea} className="w-full bg-blue-600 hover:bg-blue-700 sm:w-auto">
               <Plus className="h-4 w-4 mr-2" />
               Nueva Tarea
             </Button>
@@ -1173,7 +1187,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                   <CheckCircle2 className="h-16 w-16 mx-auto text-blue-200 mb-4" />
                   <h3 className="text-lg font-semibold mb-2">No tienes tareas registradas</h3>
                   <p className="text-muted-foreground mb-4">Agrega tareas para organizar tu día</p>
-                  <Button onClick={() => { setTareaForm({ titulo: "", prioridad: "media" }); setShowTareaModal(true); }} className="bg-blue-600 hover:bg-blue-700">
+                  <Button onClick={abrirNuevaTarea} className="bg-blue-600 hover:bg-blue-700">
                     <Plus className="h-4 w-4 mr-2" />
                     Agregar primera tarea
                   </Button>
@@ -1187,9 +1201,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                 const fechaObj = new Date(fecha + "T12:00:00")
                 const hoyStr = getParaguayDateString()
                 const esHoy = fecha === hoyStr
-                const expiracionGrupo = tareas.map(getExpiracionTarea).sort()[0]
-                const expiracionInfo = describirExpiracion(expiracionGrupo, hoyStr)
-                const claveGrupo = `dia-${fecha}`
+                const pendientesGrupo = tareas.filter((t) => !t.completada).length
                 
                 return (
                   <Card key={fecha} className={`border-blue-200 ${esHoy ? "ring-2 ring-blue-400" : ""}`}>
@@ -1205,160 +1217,107 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                             {tareas.filter(t => t.completada).length} de {tareas.length} completadas
                           </CardDescription>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${TONO_EXPIRACION_CLASES[expiracionInfo.tono]}`}
-                            title={`Eliminación automática el ${formatFechaCorta(sumarDiasAFecha(expiracionGrupo, 1))}`}
-                          >
-                            <Hourglass className="h-3.5 w-3.5" aria-hidden="true" />
-                            {expiracionInfo.texto}
+                        {!esHoy && pendientesGrupo > 0 && (
+                          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-500">
+                            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                            {pendientesGrupo === 1 ? "1 pendiente" : `${pendientesGrupo} pendientes`}
                           </span>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 gap-1.5 text-xs"
-                                disabled={extendiendoTareas === claveGrupo}
-                              >
-                                {extendiendoTareas === claveGrupo ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                                Extender plazo
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-56">
-                              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                                Conservar las {tareas.length} tareas de este día
-                              </DropdownMenuLabel>
-                              <DropdownMenuSeparator />
-                              {OPCIONES_EXTENSION_DIAS.map((dias) => (
-                                <DropdownMenuItem
-                                  key={dias}
-                                  onSelect={() => extenderPlazoTareas(tareas, dias, claveGrupo)}
-                                >
-                                  +{dias} días
-                                </DropdownMenuItem>
-                              ))}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
+                        )}
                       </div>
                     </CardHeader>
                     <CardContent>
                       <div className="space-y-2">
                         {[...tareas].sort((a, b) => {
-                          // Primero las pendientes (no completadas), luego las completadas
-                          if (a.completada !== b.completada) {
-                            return a.completada ? 1 : -1
-                          }
-                          // Mantener el orden original dentro de cada grupo
-                          return 0
-                        }).map((tarea) => (
+                          // Primero las pendientes, luego las tachadas; dentro de cada grupo por hora
+                          if (a.completada !== b.completada) return a.completada ? 1 : -1
+                          return compararPorHora(a.hora, b.hora)
+                        }).map((tarea) => {
+                          const hora = formatHora(tarea.hora)
+                          const eliminacion = getEliminacionTachada(tarea)
+                          const infoEliminacion = eliminacion ? describirExpiracion(eliminacion, hoyStr) : null
+                          return (
                           <div 
                             key={tarea.id} 
-                            className={`flex items-center justify-between p-3 rounded-lg border transition-all ${
-                              tarea.completada ? "bg-green-50 border-green-200" : "bg-card hover:bg-muted/50"
+                            className={`flex items-start justify-between gap-2 p-3 rounded-lg border transition-all ${
+                              tarea.completada ? "bg-green-500/5 border-green-500/20" : "bg-card hover:bg-muted/50"
                             }`}
                           >
-                            <div className="flex items-center gap-3">
+                            <div className="flex min-w-0 items-start gap-3">
                               <Checkbox 
                                 checked={tarea.completada} 
                                 onCheckedChange={async (checked) => {
-                                  await supabase.from("tareas_meta").update({ completada: checked }).eq("id", tarea.id)
+                                  await supabase.from("tareas_meta").update({ completada: checked === true }).eq("id", tarea.id)
                                   cargarDatos()
                                 }}
-                                className="h-5 w-5 rounded-full"
+                                aria-label={tarea.completada ? `Marcar "${tarea.titulo}" como pendiente` : `Tachar "${tarea.titulo}"`}
+                                className="mt-0.5 h-5 w-5 shrink-0 rounded-full"
                               />
-                              <div>
-                                <p className={`font-medium ${tarea.completada ? "line-through text-muted-foreground" : ""}`}>
+                              <div className="min-w-0">
+                                <p className={`break-words font-medium ${tarea.completada ? "line-through text-muted-foreground" : ""}`}>
                                   {tarea.titulo}
                                 </p>
                                 <div className="mt-1 flex flex-wrap items-center gap-2">
                                   <Badge variant={tarea.prioridad === "alta" ? "destructive" : tarea.prioridad === "media" ? "default" : "secondary"} className="text-xs">
                                     {tarea.prioridad}
                                   </Badge>
-                                  {(() => {
-                                    const expiracion = getExpiracionTarea(tarea)
-                                    const info = describirExpiracion(expiracion, hoyStr)
-                                    const extendida = expiracion !== sumarDiasAFecha(tarea.fecha_limite, DIAS_RETENCION_TAREAS)
-                                    return (
-                                      <span className={`inline-flex items-center gap-1 text-xs ${info.tono === "urgente" ? "text-red-600" : info.tono === "aviso" ? "text-amber-600" : "text-muted-foreground"}`}>
-                                        <Hourglass className="h-3 w-3" aria-hidden="true" />
-                                        {info.texto}
-                                        {extendida && <span className="text-muted-foreground">{`· extendida hasta ${formatFechaCorta(expiracion)}`}</span>}
-                                      </span>
-                                    )
-                                  })()}
+                                  {hora && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/10 px-2 py-0.5 text-xs font-medium text-cyan-500">
+                                      <Clock className="h-3 w-3" aria-hidden="true" />
+                                      {hora}
+                                    </span>
+                                  )}
+                                  {infoEliminacion ? (
+                                    <span className={`inline-flex items-center gap-1 text-xs ${infoEliminacion.tono === "urgente" ? "text-red-500" : "text-muted-foreground"}`}>
+                                      <Hourglass className="h-3 w-3" aria-hidden="true" />
+                                      {infoEliminacion.texto}
+                                    </span>
+                                  ) : !esHoy ? (
+                                    <span className="text-xs text-amber-500">
+                                      Pendiente desde el {formatFechaCorta(tarea.fecha_limite)}
+                                    </span>
+                                  ) : null}
                                 </div>
                               </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                                    title="Extender plazo de eliminación"
-                                    disabled={extendiendoTareas === tarea.id}
-                                  >
-                                    {extendiendoTareas === tarea.id ? (
-                                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                                    ) : (
-                                      <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-                                    )}
-                                    <span className="sr-only">Extender plazo de eliminación</span>
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-52">
-                                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                                    Conservar esta tarea
-                                  </DropdownMenuLabel>
-                                  <DropdownMenuSeparator />
-                                  {OPCIONES_EXTENSION_DIAS.map((dias) => (
-                                    <DropdownMenuItem
-                                      key={dias}
-                                      onSelect={() => extenderPlazoTareas([tarea], dias, tarea.id)}
-                                    >
-                                      +{dias} días
-                                    </DropdownMenuItem>
-                                  ))}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
+                            <div className="flex shrink-0 items-center gap-1">
                               <Button 
                                 variant="ghost" 
                                 size="icon" 
-                                onClick={() => { setEditingTarea(tarea); setTareaForm({ titulo: tarea.titulo, prioridad: tarea.prioridad }); setShowTareaModal(true); }}
-                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+                                onClick={() => {
+                                  setEditingTarea(tarea)
+                                  setTareaForm({ titulo: tarea.titulo, prioridad: tarea.prioridad, hora: formatHora(tarea.hora) ?? "" })
+                                  setShowTareaModal(true)
+                                }}
+                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-500/10"
                                 title="Editar tarea"
                               >
-                                <Edit className="h-4 w-4" />
+                                <Edit className="h-4 w-4" aria-hidden="true" />
+                                <span className="sr-only">Editar tarea</span>
                               </Button>
                               <Button 
                                 variant="ghost" 
                                 size="icon" 
                                 onClick={() => setDeletingTarea(tarea.id)}
-                                className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                                className="text-red-600 hover:text-red-700 hover:bg-red-500/10"
                                 title="Eliminar tarea"
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                <span className="sr-only">Eliminar tarea</span>
                               </Button>
                             </div>
                           </div>
-                        ))}
+                          )
+                        })}
                         
                         {/* Progreso del día */}
-                        <div className="mt-4 pt-4 border-t flex items-center justify-between">
-                          <div className="flex items-center gap-4">
-                            <span className="text-sm text-muted-foreground">
+                        <div className="mt-4 pt-4 border-t flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <span className="shrink-0 text-sm text-muted-foreground">
                               Progreso del día
                             </span>
                             <Progress 
                               value={(tareas.filter(t => t.completada).length / tareas.length) * 100} 
-                              className="w-32 h-2" 
+                              className="h-2 w-full max-w-32" 
                             />
                           </div>
                           <span className="text-lg font-bold text-blue-600">
@@ -1815,16 +1774,16 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
         </div>
 
         {/* Header: Titulo + Boton Nueva Tarea */}
-        <div className="flex items-start justify-between">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-1">
             <h2 className="text-xl font-bold flex items-center gap-2">
               Tareas Recurrentes
             </h2>
-            <p className="text-sm text-muted-foreground">
-              Aqui puedes visualizar todas tus tareas pendientes programadas para la semana.
+            <p className="text-pretty text-sm leading-relaxed text-muted-foreground">
+              Programá tus tareas con una hora y te avisamos en el celular y en la compu cuando llegue el momento.
             </p>
           </div>
-          <Button onClick={() => setShowHabitoRecurrenteModal(true)} className="bg-cyan-600 hover:bg-cyan-700 shrink-0">
+          <Button onClick={abrirNuevaRecurrente} className="w-full shrink-0 bg-cyan-600 hover:bg-cyan-700 sm:w-auto">
             <Plus className="h-4 w-4 mr-2" />
             Nueva Tarea
           </Button>
@@ -1894,6 +1853,10 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
             })
           })
 
+          for (let i = 0; i < 7; i++) {
+            tareasPorDiaSemana[i].sort((a, b) => compararPorHora(a.tarea.hora, b.tarea.hora))
+          }
+
           const COLORES_BADGE: Record<number, string> = {
             1: "bg-blue-600 text-white",
             2: "bg-orange-500 text-white",
@@ -1909,8 +1872,8 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
 
           return (
             <>
-              {/* Vista Desktop: Tabs + Grid de columnas */}
-              <div className="hidden md:block">
+              {/* Vista Desktop: Tabs + Grid de columnas (solo con ancho suficiente para 7 columnas) */}
+              <div className="hidden xl:block">
                 {/* Tabs de dias */}
                 <div className="flex gap-0">
                   {diasSemana.map((dia, i) => {
@@ -1970,12 +1933,25 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                                     {tarea.nombre}
                                   </span>
                                 </div>
-                                <div className="ml-5 mt-1">
+                                <div className="ml-5 mt-1 flex flex-wrap items-center gap-1">
+                                  {formatHora(tarea.hora) && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-cyan-400">
+                                      <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                                      {formatHora(tarea.hora)}
+                                    </span>
+                                  )}
                                   <span className={`inline-block text-[10px] px-2 py-0.5 rounded-full font-medium ${getBadgeColor(tarea.intervalo_dias)}`}>
                                     {getIntervaloLabel(tarea.intervalo_dias)}
                                   </span>
                                 </div>
-                                <div className="ml-5 mt-1 flex items-center gap-2">
+                                <div className="ml-5 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <button
+                                    onClick={() => abrirEdicionRecurrente(tarea)}
+                                    className="text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors font-medium"
+                                  >
+                                    Editar
+                                  </button>
+                                  <span className="text-border/40" aria-hidden="true">|</span>
                                   <button
                                     onClick={() => {
                                       setTareaAFinalizar(tarea)
@@ -2006,7 +1982,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
               </div>
 
               {/* Vista Movil: Cards por dia */}
-              <div className="md:hidden space-y-3">
+              <div className="xl:hidden space-y-3">
                 {diasSemana.map((dia, i) => {
                   const tareasDia = tareasPorDiaSemana[i]
                     const esHoyDia = formatDate(dia.fecha) === hoyStr
@@ -2056,12 +2032,25 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                                 <p className={`text-sm font-medium ${completada ? "line-through text-muted-foreground" : ""}`}>
                                   {tarea.nombre}
                                 </p>
-                                <div className="mt-2">
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  {formatHora(tarea.hora) && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-400">
+                                      <Clock className="h-3 w-3" aria-hidden="true" />
+                                      {formatHora(tarea.hora)}
+                                    </span>
+                                  )}
                                   <span className={`inline-block text-xs px-2.5 py-1 rounded-full font-medium ${getBadgeColor(tarea.intervalo_dias)}`}>
                                     {getIntervaloLabel(tarea.intervalo_dias)}
                                   </span>
                                 </div>
-                                <div className="flex items-center gap-3 mt-2">
+                                <div className="flex flex-wrap items-center gap-3 mt-2">
+                                  <button
+                                    onClick={() => abrirEdicionRecurrente(tarea)}
+                                    className="py-1 text-xs text-cyan-400 hover:text-cyan-300 transition-colors font-medium"
+                                  >
+                                    Editar
+                                  </button>
+                                  <span className="text-border/40" aria-hidden="true">|</span>
                                   <button
                                     onClick={() => {
                                       setTareaAFinalizar(tarea)
@@ -2109,7 +2098,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                     <p className="text-muted-foreground text-center mb-4">
                       Crea tu primera tarea programada para organizar actividades recurrentes
                     </p>
-                    <Button onClick={() => setShowHabitoRecurrenteModal(true)} className="bg-cyan-600 hover:bg-cyan-700">
+                    <Button onClick={abrirNuevaRecurrente} className="bg-cyan-600 hover:bg-cyan-700">
                       <Plus className="w-4 h-4 mr-2" />
                       Crear Primera Tarea
                     </Button>
@@ -2554,7 +2543,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
               {editingTarea ? "Editar Tarea" : "Nueva Tarea del Día"}
             </DialogTitle>
             <DialogDescription>
-              Agrega una tarea para completar hoy
+              Las pendientes se mantienen hasta que las taches. Si agregás una hora, te avisamos ese día.
             </DialogDescription>
           </DialogHeader>
           
@@ -2582,6 +2571,20 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="tarea-hora">Hora del recordatorio (opcional)</Label>
+              <Input
+                id="tarea-hora"
+                type="time"
+                value={tareaForm.hora}
+                onChange={(e) => setTareaForm({ ...tareaForm, hora: e.target.value })}
+                aria-describedby="tarea-hora-ayuda"
+              />
+              <p id="tarea-hora-ayuda" className="text-xs text-muted-foreground">
+                Hora de Paraguay. Si no la tachás, te la recordamos cada día a esa hora.
+              </p>
+            </div>
           </div>
           
           <DialogFooter>
@@ -2599,8 +2602,9 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                   
                   if (editingTarea) {
                     const { error } = await supabase.from("tareas_meta").update({ 
-                      titulo: tareaForm.titulo, 
-                      prioridad: tareaForm.prioridad 
+                      titulo: tareaForm.titulo.trim(), 
+                      prioridad: tareaForm.prioridad,
+                      hora: tareaForm.hora || null,
                     }).eq("id", editingTarea.id)
                     
                     if (error) {
@@ -2611,8 +2615,9 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                     const { data, error } = await supabase.from("tareas_meta").insert({
                       perfil_id: perfilId,
                       user_id: userId,
-                      titulo: tareaForm.titulo,
+                      titulo: tareaForm.titulo.trim(),
                       prioridad: tareaForm.prioridad,
+                      hora: tareaForm.hora || null,
                       fecha_limite: hoy,
                       completada: false,
                       meta_id: null
@@ -2626,7 +2631,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                   
                   setShowTareaModal(false)
                   setEditingTarea(null)
-                  setTareaForm({ titulo: "", prioridad: "media" })
+                  setTareaForm({ titulo: "", prioridad: "media", hora: "" })
                   cargarDatos()
                 } catch (error) {
                   console.error("[v0] Error en modal de tarea:", error)
@@ -2694,10 +2699,12 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
       
       {/* Modal de Tarea Programada */}
       <Dialog open={showHabitoRecurrenteModal} onOpenChange={setShowHabitoRecurrenteModal}>
-        <DialogContent className="max-w-md max-h-[90vh]">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-cyan-500">Nueva Tarea Programada</DialogTitle>
-            <DialogDescription>Crea una tarea que se repite automaticamente</DialogDescription>
+            <DialogTitle className="text-cyan-500">
+              {editandoRecurrente ? "Editar Tarea Programada" : "Nueva Tarea Programada"}
+            </DialogTitle>
+            <DialogDescription>Se repite automáticamente y, si tiene hora, te avisamos cada vez.</DialogDescription>
           </DialogHeader>
           <form onSubmit={(e) => { e.preventDefault(); guardarHabitoRecurrente(); }} className="space-y-4">
             <div>
@@ -2749,7 +2756,21 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="hora-recurrente">Hora del recordatorio (opcional)</Label>
+              <Input
+                id="hora-recurrente"
+                type="time"
+                value={habitoRecurrenteForm.hora}
+                onChange={(e) => setHabitoRecurrenteForm({ ...habitoRecurrenteForm, hora: e.target.value })}
+                aria-describedby="hora-recurrente-ayuda"
+              />
+              <p id="hora-recurrente-ayuda" className="text-xs text-muted-foreground">
+                Hora de Paraguay. Te llega una notificación en tus dispositivos con avisos activados.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <Label htmlFor="fecha-inicio-recurrente">Fecha de inicio</Label>
                 <Input
@@ -2777,7 +2798,7 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                 Cancelar
               </Button>
               <Button type="submit" className="bg-cyan-600 hover:bg-cyan-700 text-white" disabled={!habitoRecurrenteForm.nombre.trim() || !habitoRecurrenteForm.fecha_inicio}>
-                Crear Tarea
+                {editandoRecurrente ? "Guardar cambios" : "Crear Tarea"}
               </Button>
             </DialogFooter>
           </form>
