@@ -26,14 +26,17 @@ self.addEventListener("notificationclick", (event) => {
   const destino = new URL(event.notification.data?.url || "/dashboard", self.location.origin).href
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((ventanas) => {
-      for (const ventana of ventanas) {
-        if (ventana.url.startsWith(self.location.origin) && "focus" in ventana) {
-          ventana.navigate(destino)
-          return ventana.focus()
-        }
+    (async () => {
+      const ventanas = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+      const ventana = ventanas.find((v) => v.url.startsWith(self.location.origin) && "focus" in v)
+      if (!ventana) return self.clients.openWindow(destino)
+      try {
+        const enfocada = await ventana.focus()
+        // navigate() solo funciona en pestañas que este service worker ya controla.
+        if (enfocada.url !== destino) await enfocada.navigate(destino)
+      } catch {
+        await self.clients.openWindow(destino)
       }
-      return self.clients.openWindow(destino)
-    }),
+    })(),
   )
 })
