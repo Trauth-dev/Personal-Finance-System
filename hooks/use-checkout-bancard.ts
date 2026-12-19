@@ -52,7 +52,13 @@ export function useCheckoutBancard() {
     error,
     noConfigurado,
     sesion,
-    cerrarSesion: () => setSesion(null),
+    cerrarSesion: () => {
+      if (sesion) {
+        // El servidor solo revierte si Bancard no registró un pago; si se pagó, lo concilia.
+        fetch(`/api/bancard/estado?spid=${sesion.shopProcessId}&cancelado=1`, { cache: "no-store", keepalive: true }).catch(() => {})
+      }
+      setSesion(null)
+    },
     habilitado: disponibilidad?.habilitado ?? false,
     modoPrueba: disponibilidad?.modoPrueba ?? false,
   }
