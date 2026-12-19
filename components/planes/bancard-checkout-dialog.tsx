@@ -96,6 +96,14 @@ export function BancardCheckoutDialog({ sesion, modoPrueba, onClose }: Props) {
           <ShieldCheck className="h-3.5 w-3.5" />
           Tus datos de tarjeta los recibe Bancard directamente.
         </p>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="mx-auto rounded-md px-3 py-1.5 text-sm text-slate-400 underline-offset-4 hover:text-slate-200 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+        >
+          Cancelar pago
+        </button>
       </DialogContent>
     </Dialog>
   )
