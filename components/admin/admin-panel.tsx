@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, RefreshCw } from "lucide-react"
+import { ArrowLeft, CalendarClock, RefreshCw } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
@@ -33,10 +33,18 @@ export function AdminPanel({ datos, ia, adminEmail }: { datos: DatosAdmin; ia: R
             {adminEmail} · datos al {fmtFecha(datos.generado, true)}
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => router.refresh()} className="self-start md:self-auto">
-          <RefreshCw className="size-4" />
-          Actualizar
-        </Button>
+        <div className="flex flex-wrap gap-2 self-start md:self-auto">
+          <Button asChild size="sm">
+            <Link href="/admin/asesorias">
+              <CalendarClock className="size-4" aria-hidden="true" />
+              Panel de asesorías
+            </Link>
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => router.refresh()}>
+            <RefreshCw className="size-4" />
+            Actualizar
+          </Button>
+        </div>
       </header>
 
       {datos.errores.length > 0 && (

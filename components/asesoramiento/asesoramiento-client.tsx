@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, useCallback, useEffect } from "react"
+import { useState, useCallback, useEffect, useMemo } from "react"
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { ChevronDown } from "lucide-react"
+import { ChevronDown, Briefcase } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AreaSelector } from "./area-selector"
 import { TemaChips } from "./tema-chips"
@@ -15,7 +16,13 @@ import { AREAS_ACTIVAS, getArea, type AreaConfig, type Profesional } from "@/lib
 
 const VISIBLES_INICIALES = 3
 
-export function AsesoramientoClient() {
+export function AsesoramientoClient({
+  activos,
+  panelHref,
+}: {
+  activos: Record<string, { precio: number; duracion: number }>
+  panelHref: string | null
+}) {
   const searchParams = useSearchParams()
 
   const initialAreaId = searchParams.get("area")
@@ -64,7 +71,14 @@ export function AsesoramientoClient() {
     )
   }, [])
 
-  const profesionales = area.profesionales
+  const profesionales = useMemo(
+    () =>
+      area.profesionales.map((p) =>
+        activos[p.id] ? { ...p, precioPorSesion: activos[p.id].precio } : p,
+      ),
+    [area.profesionales, activos],
+  )
+  const reservables = useMemo(() => Object.keys(activos), [activos])
   const profesionalesVisibles = verMas ? profesionales : profesionales.slice(0, VISIBLES_INICIALES)
 
   const abrirPerfil = (p: Profesional) => {
@@ -84,9 +98,19 @@ export function AsesoramientoClient() {
 
   return (
     <div className="container mx-auto px-4 py-6 max-w-7xl">
-      <div className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-800 text-balance">Asesoramiento Personalizado</h1>
-        <p className="text-slate-500 mt-1">Elegí el área, seleccioná el tema y agendá tu sesión con un profesional.</p>
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-800 text-balance">Asesoramiento Personalizado</h1>
+          <p className="text-slate-500 mt-1">Elegí el área, seleccioná el tema y agendá tu sesión con un profesional.</p>
+        </div>
+        {panelHref && (
+          <Button asChild variant="outline" className="self-start sm:self-auto">
+            <Link href={panelHref}>
+              <Briefcase className="w-4 h-4 mr-2" aria-hidden="true" />
+              Mi panel profesional
+            </Link>
+          </Button>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
@@ -116,6 +140,7 @@ export function AsesoramientoClient() {
                   key={p.id}
                   area={area}
                   profesional={p}
+                  reservable={Boolean(activos[p.id])}
                   isSelected={selectedProfesional?.id === p.id}
                   onSelect={() => setSelectedProfesional(p)}
                   onVerPerfil={() => abrirPerfil(p)}
@@ -145,6 +170,7 @@ export function AsesoramientoClient() {
             profesionales={profesionales}
             onSelectProfesional={setSelectedProfesional}
             onConfirm={handleConfirm}
+            reservables={reservables}
           />
         </div>
       </div>
