@@ -1,6 +1,6 @@
 "use client"
 
-import { Monitor, MapPin, Clock } from "lucide-react"
+import { Monitor, MapPin, Clock, CalendarCheck } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { ProfesionalAvatar } from "./profesional-avatar"
@@ -9,12 +9,13 @@ import { formatGuaranies, type AreaConfig, type Profesional } from "@/lib/asesor
 interface ProfesionalCardProps {
   area: AreaConfig
   profesional: Profesional
+  reservable: boolean
   isSelected: boolean
   onSelect: () => void
   onVerPerfil: () => void
 }
 
-export function ProfesionalCard({ area, profesional, isSelected, onSelect, onVerPerfil }: ProfesionalCardProps) {
+export function ProfesionalCard({ area, profesional, reservable, isSelected, onSelect, onVerPerfil }: ProfesionalCardProps) {
   const temasLabels = profesional.temas
     .map((tid) => area.temas.find((t) => t.id === tid)?.label)
     .filter(Boolean) as string[]
@@ -70,9 +71,15 @@ export function ProfesionalCard({ area, profesional, isSelected, onSelect, onVer
             <MapPin className="w-3.5 h-3.5" aria-hidden="true" /> Presencial
           </span>
         )}
-        <span className="inline-flex items-center gap-1 text-amber-600">
-          <Clock className="w-3.5 h-3.5" aria-hidden="true" /> Próximamente
-        </span>
+        {reservable ? (
+          <span className="inline-flex items-center gap-1 text-emerald-600">
+            <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" /> Agenda abierta
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-amber-600">
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" /> Próximamente
+          </span>
+        )}
       </div>
 
       <div className="mt-auto">

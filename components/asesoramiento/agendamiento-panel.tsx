@@ -11,7 +11,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import useSWR from "swr"
 import type { AreaConfig, Modalidad, Profesional } from "@/lib/asesoramiento/areas-config"
+import { obtenerTurnosLibres } from "@/app/asesorias/actions"
 
 export interface AgendamientoSeleccion {
   area: AreaConfig
@@ -21,6 +23,8 @@ export interface AgendamientoSeleccion {
   servicioId: string
   primeraSesion: boolean
   fechaISO: string
+  /** Fecha local YYYY-MM-DD elegida por el cliente. */
+  fecha: string
   hora: string
 }
 
@@ -32,9 +36,14 @@ interface AgendamientoPanelProps {
   profesionales: Profesional[]
   onSelectProfesional: (p: Profesional) => void
   onConfirm: (seleccion: AgendamientoSeleccion) => void
+  /** IDs de profesionales con agenda habilitada. */
+  reservables: string[]
 }
 
-const HORARIOS = ["09:00", "11:00", "15:00", "17:00"]
+function aFechaLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+
 const DIAS_SEMANA = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
 
 function startOfWeek(date: Date): Date {
@@ -62,12 +71,13 @@ export function AgendamientoPanel({
   profesionales,
   onSelectProfesional,
   onConfirm,
+  reservables,
 }: AgendamientoPanelProps) {
   const [modalidad, setModalidad] = useState<Modalidad>("online")
   const [servicioId, setServicioId] = useState<string>(area.servicios[0]?.id ?? "")
   const [primeraSesion, setPrimeraSesion] = useState(true)
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date()))
-  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(1)
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(() => new Date().getDay())
   const [selectedTime, setSelectedTime] = useState<string>("")
 
   // Al cambiar de area, reiniciamos el servicio al primero disponible
@@ -93,7 +103,22 @@ export function AgendamientoPanel({
     .map((id) => area.temas.find((t) => t.id === id))
     .filter(Boolean) as { id: string; label: string }[]
 
-  const puedeConfirmar = Boolean(profesional && servicioId && selectedTime && selectedDayIdx >= 0)
+  const fechaLocal = dias[selectedDayIdx] ? aFechaLocal(dias[selectedDayIdx]) : ""
+  const profReservable = profesional ? reservables.includes(profesional.id) : false
+  const { data: horarios, isLoading: cargandoHorarios } = useSWR(
+    profesional && profReservable && fechaLocal && dias[selectedDayIdx] >= today
+      ? ["turnos", profesional.id, fechaLocal]
+      : null,
+    ([, id, fecha]) => obtenerTurnosLibres(id, fecha),
+  )
+
+  useEffect(() => {
+    setSelectedTime("")
+  }, [profesional?.id, fechaLocal])
+
+  const puedeConfirmar = Boolean(
+    profesional && profReservable && servicioId && selectedTime && horarios?.includes(selectedTime),
+  )
 
   const handleConfirm = () => {
     if (!profesional || !puedeConfirmar) return
@@ -105,6 +130,7 @@ export function AgendamientoPanel({
       servicioId,
       primeraSesion,
       fechaISO: dias[selectedDayIdx].toISOString(),
+      fecha: fechaLocal,
       hora: selectedTime,
     })
   }
@@ -289,8 +315,25 @@ export function AgendamientoPanel({
       </div>
 
       {/* Horarios */}
+      {!profesional ? (
+        <p className="mb-5 rounded-md border border-dashed border-slate-200 p-3 text-center text-sm text-slate-500">
+          Elegí un profesional para ver sus horarios.
+        </p>
+      ) : !profReservable ? (
+        <p className="mb-5 rounded-md border border-dashed border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-700">
+          Este profesional todavía no habilitó su agenda.
+        </p>
+      ) : cargandoHorarios ? (
+        <p className="mb-5 p-3 text-center text-sm text-slate-500" aria-live="polite">
+          Buscando horarios...
+        </p>
+      ) : !horarios?.length ? (
+        <p className="mb-5 rounded-md border border-dashed border-slate-200 p-3 text-center text-sm text-slate-500">
+          No hay horarios libres este día. Probá otro.
+        </p>
+      ) : (
       <div className="grid grid-cols-4 gap-2 mb-5">
-        {HORARIOS.map((hora) => {
+        {horarios.map((hora) => {
           const active = selectedTime === hora
           return (
             <button
@@ -307,6 +350,7 @@ export function AgendamientoPanel({
           )
         })}
       </div>
+      )}
 
       <Button
         type="button"
