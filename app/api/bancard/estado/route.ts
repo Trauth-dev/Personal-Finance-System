@@ -55,6 +55,16 @@ export async function GET(request: Request) {
       }
     }
     pago = (await leer()).data ?? pago
+  } else if (pago.estado === "pagado" && cfg.configurado && pago.entorno === cfg.entorno) {
+    // Conciliación: aunque el webhook ya confirmó, el comercio consulta una vez
+    // a Bancard para verificar el pago (Get Single Buy Confirmation).
+    const { count } = await admin
+      .from("pagos_eventos")
+      .select("id", { count: "exact", head: true })
+      .eq("shop_process_id", spid)
+      .eq("tipo", "get_confirmation")
+      .eq("resultado", "success")
+    if (!count) await consultarConfirmacion(cfg, spid, "retorno")
   }
 
   return NextResponse.json({

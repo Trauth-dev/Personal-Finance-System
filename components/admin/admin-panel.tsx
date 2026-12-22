@@ -12,10 +12,22 @@ import { TablaUsuarios } from "@/components/admin/tabla-usuarios"
 import { DetalleUsuario } from "@/components/admin/detalle-usuario"
 import { Analisis } from "@/components/admin/analisis"
 import { CreditosIA } from "@/components/admin/creditos-ia"
+import { PagosBancard } from "@/components/admin/pagos-bancard"
+import type { PagoBancardAdmin } from "@/lib/bancard/admin-datos"
 import type { ResumenIA } from "@/lib/admin/ia"
 import { ACCION_LABEL, fmtFecha } from "@/components/admin/formato"
 
-export function AdminPanel({ datos, ia, adminEmail }: { datos: DatosAdmin; ia: ResumenIA; adminEmail: string }) {
+export function AdminPanel({
+  datos,
+  ia,
+  pagosBancard,
+  adminEmail,
+}: {
+  datos: DatosAdmin
+  ia: ResumenIA
+  pagosBancard: PagoBancardAdmin[]
+  adminEmail: string
+}) {
   const router = useRouter()
   const [seleccionado, setSeleccionado] = useState<string | null>(null)
   const usuario = datos.usuarios.find((u) => u.id === seleccionado) ?? null
@@ -63,6 +75,8 @@ export function AdminPanel({ datos, ia, adminEmail }: { datos: DatosAdmin; ia: R
       <ResumenKpis resumen={datos.resumen} />
 
       <CreditosIA ia={ia} />
+
+      <PagosBancard pagos={pagosBancard} />
 
       <Tabs defaultValue="usuarios" className="flex flex-col gap-4">
         <TabsList className="self-start">

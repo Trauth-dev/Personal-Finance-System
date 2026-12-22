@@ -106,16 +106,34 @@ export async function iniciarSingleBuy(
   return { ok: false as const, errores: claves(json) }
 }
 
-export async function consultarConfirmacion(cfg: ConfigBancard, shopProcessId: number) {
+/**
+ * El cuerpo solo lleva public_key + operation { token, shop_process_id }.
+ * Nunca se envía `test_client`: Bancard lo reserva para su portal y, si
+ * aparece, la operación no se tilda en la lista de test.
+ */
+export async function consultarConfirmacion(cfg: ConfigBancard, shopProcessId: number, origen = "sistema") {
   const { json } = await llamar(cfg, "/vpos/api/0.3/single_buy/confirmations", {
     token: tokenGetConfirmation(cfg.privateKey, shopProcessId),
     shop_process_id: shopProcessId,
   })
-  if (json.status === "success" && json.confirmation) return { ok: true as const, confirmation: json.confirmation }
-  return { ok: false as const, errores: claves(json) }
+  const errores = claves(json)
+  await registrarEvento({
+    shopProcessId,
+    entorno: cfg.entorno,
+    tipo: "get_confirmation",
+    resultado: json.status === "success" ? "success" : "error",
+    detalle: {
+      origen,
+      claves: errores,
+      response: json.confirmation?.response ?? null,
+      response_code: json.confirmation?.response_code ?? null,
+    },
+  }).catch(() => {})
+  if (json.status === "success" && json.confirmation) return { ok: true as const, confirmation: json.confirmation, errores }
+  return { ok: false as const, errores }
 }
 
-export async function revertirEnBancard(cfg: ConfigBancard, shopProcessId: number) {
+export async function revertirEnBancard(cfg: ConfigBancard, shopProcessId: number, origen = "sistema") {
   const { json } = await llamar(
     cfg,
     "/vpos/api/0.3/single_buy/rollback",
@@ -123,9 +141,16 @@ export async function revertirEnBancard(cfg: ConfigBancard, shopProcessId: numbe
     "POST",
   )
   const errores = claves(json)
+  await registrarEvento({
+    shopProcessId,
+    entorno: cfg.entorno,
+    tipo: "rollback",
+    resultado: json.status === "success" ? "success" : "error",
+    detalle: { origen, claves: errores },
+  }).catch(() => {})
   // Si ya estaba revertido o nunca se pagó, el resultado final es el mismo.
   const ok = json.status === "success" || errores.some((k) => k === "AlreadyRollbackedError" || k === "PaymentNotFoundError")
-  return { ok, errores }
+  return { ok, exito: json.status === "success", errores }
 }
 
 export async function registrarEvento(evento: {
