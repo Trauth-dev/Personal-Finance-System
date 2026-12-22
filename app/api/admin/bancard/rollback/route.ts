@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     .maybeSingle()
   if (!pago || pago.entorno !== "staging") return NextResponse.json({ error: "no_encontrado" }, { status: 404 })
 
-  const r = await revertirEnBancard(cfg, spid)
+  const r = await revertirEnBancard(cfg, spid, "admin")
   if (!r.ok) {
     return NextResponse.json({ error: "bancard_error", message: `Bancard rechazó el reverso: ${r.errores.join(", ") || "sin detalle"}` }, { status: 502 })
   }
