@@ -26,10 +26,13 @@ export function PagosBancard({ pagos }: { pagos: PagoBancardAdmin[] }) {
       })
       const j = (await res.json().catch(() => ({}))) as { ok?: boolean; claves?: string[]; responseCode?: string; message?: string; error?: string }
       if (accion === "consultar") {
+        const yaRevertido = j.claves?.includes("AlreadyRollbackedError")
         setMensaje(
           j.ok
             ? { ok: true, texto: `#${spid}: Bancard respondió success (código ${j.responseCode ?? "-"}).` }
-            : { ok: false, texto: `#${spid}: ${j.claves?.join(", ") || j.error || "error"}` },
+            : yaRevertido
+              ? { ok: true, texto: `#${spid}: este pago ya fue revertido en Bancard. No hace falta hacer nada más.` }
+              : { ok: false, texto: `#${spid}: ${j.claves?.join(", ") || j.error || "error"}` },
         )
       } else {
         setMensaje(res.ok ? { ok: true, texto: `#${spid}: rollback aceptado por Bancard.` } : { ok: false, texto: j.message ?? j.error ?? "Error" })

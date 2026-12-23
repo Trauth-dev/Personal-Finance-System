@@ -133,7 +133,7 @@ export const AREAS: AreaConfig[] = [
     profesionales: [
       {
         id: "fin-luciana-blanco",
-        nombre: "Luciana Blanco",
+        nombre: "Luciana Ramos de Blanco",
         titulo: "Especialista en educación y asesoría financiera",
         descripcion:
           "Máster en Dirección de Empresas con más de 14 años de experiencia enseñando finanzas en entornos empresariales. Coordinadora General de Finanzas y Directora Académica, acompaña a personas y emprendedores a ordenar sus finanzas, gestionar su flujo de caja, salir de deudas y dar sus primeros pasos en inversiones con un método claro y aplicado.",
