@@ -1,7 +1,9 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
+import { useAbrirNuevo } from "@/hooks/use-abrir-nuevo"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -223,6 +225,8 @@ export function ClientesManager({ perfilId }: ClientesManagerProps = {}) {
     }
     setIsDialogOpen(true)
   }
+
+  useAbrirNuevo(() => handleOpenDialog(), !isLoading)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -704,9 +708,12 @@ export function ClientesManager({ perfilId }: ClientesManagerProps = {}) {
                     <TableRow key={cliente.id}>
                       <TableCell>
                         <div>
-                          <div className="font-medium">
+                          <Link
+                            href={`/dashboard/crm/clientes/${cliente.id}`}
+                            className="font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                          >
                             {cliente.nombre} {cliente.apellido}
-                          </div>
+                          </Link>
                           {cliente.empresa && (
                             <div className="text-sm text-muted-foreground">
                               {cliente.empresa}

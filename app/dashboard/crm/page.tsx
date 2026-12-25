@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { CRMMetricsDashboard } from "@/components/crm/crm-metrics-dashboard"
 import { CalendarioUnificadoCRM } from "@/components/crm/calendario-unificado-crm"
+import { HoyPanel } from "@/components/crm/hoy/hoy-panel"
 
 const ACCIONES = [
   { href: "/dashboard/crm/clientes", titulo: "Nuevo cliente", ayuda: "Anotá a una persona nueva", icono: UserPlus, color: "bg-primary" },
@@ -51,11 +52,20 @@ export default async function DashboardCRMPage() {
     )
   }
 
+  const { data: perfilEmpresarial } = await supabase
+    .from("perfiles")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("tipo", "empresarial")
+    .maybeSingle()
+
   return (
     <div className="min-h-screen bg-background">
       <DashboardHeader title="Dashboard CRM" description="Tu agenda, tus clientes y tus ventas en un solo lugar" />
 
       <div className="flex flex-col gap-6 p-4 md:p-6">
+        <HoyPanel perfilId={perfilCRM.id} perfilEmpresarialId={perfilEmpresarial?.id ?? null} userId={user.id} />
+
         {/* Calendario Unificado CRM - Vista principal de la agenda */}
         <CalendarioUnificadoCRM perfilId={perfilCRM.id} />
 
