@@ -10,6 +10,7 @@ export const GRUPOS_EMPRESARIAL = [
   {
     id: "operaciones",
     items: [
+      { title: "Venta rápida", href: `${BASE}/venta-rapida` },
       { title: "Ventas", href: `${BASE}/ventas` },
       { title: "Compras", href: `${BASE}/compras` },
       { title: "Proveedores", href: `${BASE}/proveedores` },

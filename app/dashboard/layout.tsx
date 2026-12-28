@@ -4,12 +4,15 @@ import type React from "react"
 
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
+import { SWRConfig } from "swr"
 import { createClient } from "@/lib/supabase/client"
 import { DashboardNav } from "@/components/dashboard-nav"
 import { PlanAccessGuard } from "@/components/plan-access-guard"
 import { cn } from "@/lib/utils"
 import { PerfilProvider } from "@/lib/contexts/perfil-context"
 import { HelpButton } from "@/components/help-button"
+import { BotonNuevo } from "@/components/boton-nuevo"
+import { BuscadorGlobal } from "@/components/buscador-global"
 import { TemaPorPerfil } from "@/components/tema-por-perfil"
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -145,6 +148,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
+    <SWRConfig value={{ dedupingInterval: 10000, revalidateOnFocus: false, keepPreviousData: true, errorRetryCount: 2 }}>
     <PerfilProvider>
       <TemaPorPerfil />
       <div className="flex h-screen overflow-hidden bg-background">
@@ -171,7 +175,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Boton de ayuda flotante: guia rapida de uso (Ingreso, Egreso, Presupuesto) */}
         <HelpButton />
+        <BotonNuevo />
+        <BuscadorGlobal />
       </div>
     </PerfilProvider>
+    </SWRConfig>
   )
 }

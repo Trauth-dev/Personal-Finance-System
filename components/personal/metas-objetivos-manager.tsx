@@ -1196,12 +1196,26 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
             </Card>
           ) : (
             <div className="space-y-4">
+              <div className="flex items-start gap-3 rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-sm">
+                <Hourglass className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
+                <p className="leading-relaxed text-muted-foreground text-pretty">
+                  <span className="font-medium text-foreground">
+                    Las tareas tachadas se borran solas {DIAS_RETENCION_TACHADAS} días después de completarlas.
+                  </span>{" "}
+                  Las pendientes no se borran: siguen apareciendo hasta que las taches o las elimines.
+                </p>
+              </div>
               {Object.keys(tareasPorFecha).sort((a, b) => b.localeCompare(a)).map((fecha) => {
                 const tareas = tareasPorFecha[fecha]
                 const fechaObj = new Date(fecha + "T12:00:00")
                 const hoyStr = getParaguayDateString()
                 const esHoy = fecha === hoyStr
                 const pendientesGrupo = tareas.filter((t) => !t.completada).length
+                const proximaEliminacion = tareas
+                  .map(getEliminacionTachada)
+                  .filter((f): f is string => Boolean(f))
+                  .sort()[0]
+                const diasProximaEliminacion = proximaEliminacion ? Math.max(0, diasEntreFechas(hoyStr, proximaEliminacion)) : null
                 
                 return (
                   <Card key={fecha} className={`border-blue-200 ${esHoy ? "ring-2 ring-blue-400" : ""}`}>
@@ -1215,6 +1229,16 @@ export function MetasObjetivosManager({ perfilId }: MetasObjetivosManagerProps) 
                           </CardTitle>
                           <CardDescription>
                             {tareas.filter(t => t.completada).length} de {tareas.length} completadas
+                            {diasProximaEliminacion !== null && (
+                              <>
+                                {" · "}
+                                {diasProximaEliminacion === 0
+                                  ? "las tachadas se borran hoy"
+                                  : diasProximaEliminacion === 1
+                                    ? "las tachadas se borran mañana"
+                                    : `las tachadas se borran en ${diasProximaEliminacion} días`}
+                              </>
+                            )}
                           </CardDescription>
                         </div>
                         {!esHoy && pendientesGrupo > 0 && (
