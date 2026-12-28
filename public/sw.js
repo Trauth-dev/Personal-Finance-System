@@ -13,7 +13,8 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(data.title || "Prospera+", {
       body: data.body || "",
       icon: "/prospera-icon.png",
-      badge: "/prospera-icon.png",
+      // Android pinta el badge solo con su canal alfa: tiene que ser una silueta blanca sobre fondo transparente.
+      badge: "/prospera-badge.png",
       tag: data.tag,
       renotify: Boolean(data.tag),
       data: { url: data.url || "/dashboard/personal/metas" },
