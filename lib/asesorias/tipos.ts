@@ -12,11 +12,33 @@ export interface ProfesionalDB {
   activo: boolean
 }
 
+export type ModalidadSesion = "online" | "presencial"
+export type ModalidadBloque = ModalidadSesion | "ambas"
+
+export const MODALIDADES_BLOQUE: ModalidadBloque[] = ["online", "presencial", "ambas"]
+
+export function esModalidadBloque(v: unknown): v is ModalidadBloque {
+  return v === "online" || v === "presencial" || v === "ambas"
+}
+
+export function esModalidadSesion(v: unknown): v is ModalidadSesion {
+  return v === "online" || v === "presencial"
+}
+
 export interface BloqueDisponibilidad {
   profesional_id: string
   dia_semana: number
   hora_inicio: string
   hora_fin: string
+  modalidad: ModalidadBloque
+}
+
+/** Lo que el cliente necesita saber de un profesional con agenda abierta. */
+export interface AgendaPublica {
+  precio: number
+  duracion: number
+  /** Días de la semana (0 = domingo) con horarios para cada modalidad. */
+  dias: Record<ModalidadSesion, number[]>
 }
 
 export interface ReservaDB {

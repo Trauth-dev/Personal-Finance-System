@@ -1,5 +1,6 @@
 import type { createAdminClient } from "@/lib/supabase/admin"
 import { aInstante, diaSemana, generarTurnos } from "@/lib/asesorias/tiempo"
+import type { ModalidadSesion } from "@/lib/asesorias/tipos"
 
 type DB = ReturnType<typeof createAdminClient>
 
@@ -32,8 +33,13 @@ export async function haySolapamiento(
   })
 }
 
-/** Turnos libres (HH:MM, hora de Paraguay) de un profesional activo para una fecha local. */
-export async function turnosLibres(db: DB, profesionalId: string, fecha: string): Promise<string[]> {
+/** Turnos libres (HH:MM, hora de Paraguay) de un profesional activo para una fecha local y modalidad. */
+export async function turnosLibres(
+  db: DB,
+  profesionalId: string,
+  fecha: string,
+  modalidad: ModalidadSesion,
+): Promise<string[]> {
   const { data: prof } = await db
     .from("asesoria_profesionales")
     .select("duracion_min, activo")
@@ -46,6 +52,7 @@ export async function turnosLibres(db: DB, profesionalId: string, fecha: string)
     .select("hora_inicio, hora_fin")
     .eq("profesional_id", profesionalId)
     .eq("dia_semana", diaSemana(fecha))
+    .in("modalidad", [modalidad, "ambas"])
   const candidatos = generarTurnos(bloques ?? [], prof.duracion_min)
   if (!candidatos.length) return []
 

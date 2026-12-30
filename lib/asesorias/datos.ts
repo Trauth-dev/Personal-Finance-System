@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { rangoMes } from "@/lib/asesorias/tiempo"
-import type { BloqueDisponibilidad, ProfesionalDB, ReservaDB } from "@/lib/asesorias/tipos"
+import type { AgendaPublica, BloqueDisponibilidad, ProfesionalDB, ReservaDB } from "@/lib/asesorias/tipos"
 
 export interface DatosPanelAsesorias {
   mes: string
@@ -21,7 +21,7 @@ export async function getDatosPanel(profesionalIds: string[], mes: string): Prom
     db.from("asesoria_profesionales").select("*").in("id", profesionalIds).order("nombre"),
     db
       .from("asesoria_disponibilidad")
-      .select("profesional_id, dia_semana, hora_inicio, hora_fin")
+      .select("profesional_id, dia_semana, hora_inicio, hora_fin, modalidad")
       .in("profesional_id", profesionalIds)
       .order("dia_semana")
       .order("hora_inicio"),
@@ -59,11 +59,35 @@ export async function getDatosPanel(profesionalIds: string[], mes: string): Prom
   }
 }
 
-/** Profesionales visibles para el cliente: sólo activos y con datos públicos. */
-export async function getProfesionalesActivos(): Promise<Record<string, { precio: number; duracion: number }>> {
+/** Profesionales visibles para el cliente: sólo activos, con sus días por modalidad. */
+export async function getProfesionalesActivos(): Promise<Record<string, AgendaPublica>> {
   const db = createAdminClient()
   const { data } = await db.from("asesoria_profesionales").select("id, precio_base, duracion_min").eq("activo", true)
+  const ids = (data ?? []).map((p) => p.id as string)
+  if (!ids.length) return {}
+
+  const { data: bloques } = await db
+    .from("asesoria_disponibilidad")
+    .select("profesional_id, dia_semana, modalidad")
+    .in("profesional_id", ids)
+
   return Object.fromEntries(
-    (data ?? []).map((p) => [p.id, { precio: Number(p.precio_base), duracion: p.duracion_min as number }]),
+    (data ?? []).map((p) => {
+      const online = new Set<number>()
+      const presencial = new Set<number>()
+      for (const b of bloques ?? []) {
+        if (b.profesional_id !== p.id) continue
+        if (b.modalidad !== "presencial") online.add(b.dia_semana)
+        if (b.modalidad !== "online") presencial.add(b.dia_semana)
+      }
+      return [
+        p.id,
+        {
+          precio: Number(p.precio_base),
+          duracion: p.duracion_min as number,
+          dias: { online: [...online].sort(), presencial: [...presencial].sort() },
+        },
+      ]
+    }),
   )
 }

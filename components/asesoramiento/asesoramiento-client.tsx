@@ -13,6 +13,7 @@ import { AgendamientoPanel, type AgendamientoSeleccion } from "./agendamiento-pa
 import { ComoFunciona } from "./como-funciona"
 import { ConfirmacionDialog } from "./confirmacion-dialog"
 import { AREAS_ACTIVAS, getArea, type AreaConfig, type Profesional } from "@/lib/asesoramiento/areas-config"
+import type { AgendaPublica } from "@/lib/asesorias/tipos"
 
 const VISIBLES_INICIALES = 3
 
@@ -20,7 +21,7 @@ export function AsesoramientoClient({
   activos,
   panelHref,
 }: {
-  activos: Record<string, { precio: number; duracion: number }>
+  activos: Record<string, AgendaPublica>
   panelHref: string | null
 }) {
   const searchParams = useSearchParams()
@@ -73,12 +74,18 @@ export function AsesoramientoClient({
 
   const profesionales = useMemo(
     () =>
-      area.profesionales.map((p) =>
-        activos[p.id] ? { ...p, precioPorSesion: activos[p.id].precio } : p,
-      ),
+      area.profesionales.map((p) => {
+        const agenda = activos[p.id]
+        if (!agenda) return p
+        const modalidades = (["online", "presencial"] as const).filter((m) => agenda.dias[m].length > 0)
+        return { ...p, precioPorSesion: agenda.precio, modalidades: modalidades.length ? [...modalidades] : p.modalidades }
+      }),
     [area.profesionales, activos],
   )
-  const reservables = useMemo(() => Object.keys(activos), [activos])
+  const esReservable = (id: string) => {
+    const a = activos[id]
+    return Boolean(a && (a.dias.online.length || a.dias.presencial.length))
+  }
   const profesionalesVisibles = verMas ? profesionales : profesionales.slice(0, VISIBLES_INICIALES)
 
   const abrirPerfil = (p: Profesional) => {
@@ -140,7 +147,7 @@ export function AsesoramientoClient({
                   key={p.id}
                   area={area}
                   profesional={p}
-                  reservable={Boolean(activos[p.id])}
+                  reservable={esReservable(p.id)}
                   isSelected={selectedProfesional?.id === p.id}
                   onSelect={() => setSelectedProfesional(p)}
                   onVerPerfil={() => abrirPerfil(p)}
@@ -170,7 +177,7 @@ export function AsesoramientoClient({
             profesionales={profesionales}
             onSelectProfesional={setSelectedProfesional}
             onConfirm={handleConfirm}
-            reservables={reservables}
+            agendas={activos}
           />
         </div>
       </div>
