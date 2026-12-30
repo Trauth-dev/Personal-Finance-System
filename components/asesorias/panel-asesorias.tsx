@@ -13,6 +13,7 @@ import type { DatosPanelAsesorias } from "@/lib/asesorias/datos"
 import { ReservaFila } from "./reserva-fila"
 import { DisponibilidadEditor } from "./disponibilidad-editor"
 import { AjustesProfesional } from "./ajustes-profesional"
+import { EstadoAgenda } from "./estado-agenda"
 import { fmtGs, fmtHoras, fmtMes, moverMes } from "./formato"
 
 const TODOS = "todos"
@@ -133,7 +134,22 @@ export function PanelAsesorias({
         <Kpi etiqueta="Por confirmar" valor={fmtGs(total.montoPendiente)} detalle={`${total.pendientes} solicitudes pendientes`} />
       </section>
 
-      <Tabs defaultValue="agenda" className="flex flex-col gap-4">
+      {profesionalHorarios && (!varios || seleccion) && (
+        <EstadoAgenda
+          key={`${profesionalHorarios.id}-${profesionalHorarios.activo}`}
+          profesional={profesionalHorarios}
+          bloques={datos.disponibilidad.filter((b) => b.profesional_id === profesionalHorarios.id).length}
+        />
+      )}
+
+      <Tabs
+        defaultValue={
+          !varios && profesionalHorarios && !datos.disponibilidad.some((b) => b.profesional_id === profesionalHorarios.id)
+            ? "horarios"
+            : "agenda"
+        }
+        className="flex flex-col gap-4"
+      >
         <TabsList className="self-start overflow-x-auto">
           <TabsTrigger value="agenda">Próximas ({proximas.length})</TabsTrigger>
           <TabsTrigger value="mes">Reservas del mes</TabsTrigger>

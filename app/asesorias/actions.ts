@@ -5,7 +5,13 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { obtenerAcceso, puedeGestionar } from "@/lib/asesorias/acceso"
 import { haySolapamiento, turnosLibres } from "@/lib/asesorias/servicio"
 import { aInstante, aMinutos, esFecha, esHora } from "@/lib/asesorias/tiempo"
-import type { Resultado } from "@/lib/asesorias/tipos"
+import {
+  esModalidadBloque,
+  esModalidadSesion,
+  type ModalidadBloque,
+  type ModalidadSesion,
+  type Resultado,
+} from "@/lib/asesorias/tipos"
 import { AREAS } from "@/lib/asesoramiento/areas-config"
 
 const MAX_PENDIENTES_POR_CLIENTE = 3
@@ -41,10 +47,14 @@ function buscarConfig(profesionalId: string) {
 
 // ---------- Cliente ----------
 
-export async function obtenerTurnosLibres(profesionalId: string, fecha: string): Promise<string[]> {
+export async function obtenerTurnosLibres(
+  profesionalId: string,
+  fecha: string,
+  modalidad: ModalidadSesion,
+): Promise<string[]> {
   const { user } = await obtenerAcceso()
-  if (!user || typeof profesionalId !== "string" || !esFecha(fecha)) return []
-  return turnosLibres(createAdminClient(), profesionalId, fecha)
+  if (!user || typeof profesionalId !== "string" || !esFecha(fecha) || !esModalidadSesion(modalidad)) return []
+  return turnosLibres(createAdminClient(), profesionalId, fecha, modalidad)
 }
 
 export interface SolicitudReserva {
@@ -68,7 +78,7 @@ export async function crearReserva(input: SolicitudReserva): Promise<Resultado> 
     if (!config) return { ok: false, error: "Profesional inválido" }
     const { area, profesional } = config
     if (!area.servicios.some((s) => s.id === input.servicioId)) return { ok: false, error: "Servicio inválido" }
-    if (!profesional.modalidades.includes(input.modalidad)) return { ok: false, error: "Modalidad no disponible" }
+    if (!esModalidadSesion(input.modalidad)) return { ok: false, error: "Modalidad inválida" }
     if (!esFecha(input.fecha) || !esHora(input.hora)) return { ok: false, error: "Fecha u hora inválida" }
     const temas = Array.isArray(input.temas)
       ? [...new Set(input.temas.filter((t) => area.temas.some((x) => x.id === t)))]
@@ -82,8 +92,9 @@ export async function crearReserva(input: SolicitudReserva): Promise<Resultado> 
       .maybeSingle()
     if (!prof?.activo) return { ok: false, error: "Este profesional todavía no recibe reservas" }
 
-    const libres = await turnosLibres(db, prof.id, input.fecha)
-    if (!libres.includes(input.hora)) return { ok: false, error: "Ese horario ya no está disponible. Elegí otro." }
+    const libres = await turnosLibres(db, prof.id, input.fecha, input.modalidad)
+    if (!libres.includes(input.hora))
+      return { ok: false, error: "Ese horario ya no está disponible en esta modalidad. Elegí otro." }
 
     const { count } = await db
       .from("asesoria_reservas")
@@ -250,7 +261,7 @@ export async function editarReserva(id: string, cambios: EdicionReserva): Promis
 
 export async function guardarDisponibilidad(
   profesionalId: string,
-  bloques: { dia_semana: number; hora_inicio: string; hora_fin: string }[],
+  bloques: { dia_semana: number; hora_inicio: string; hora_fin: string; modalidad: ModalidadBloque }[],
 ): Promise<Resultado> {
   try {
     const acceso = await obtenerAcceso()
@@ -259,13 +270,15 @@ export async function guardarDisponibilidad(
 
     const limpios = bloques.map((b) => ({
       profesional_id: profesionalId,
-      dia_semana: b.dia_semana,
-      hora_inicio: b.hora_inicio,
-      hora_fin: b.hora_fin,
+      dia_semana: b?.dia_semana,
+      hora_inicio: b?.hora_inicio,
+      hora_fin: b?.hora_fin,
+      modalidad: b?.modalidad,
     }))
     for (const b of limpios) {
       if (!Number.isInteger(b.dia_semana) || b.dia_semana < 0 || b.dia_semana > 6)
         return { ok: false, error: "Día inválido" }
+      if (!esModalidadBloque(b.modalidad)) return { ok: false, error: "Elegí si cada bloque es online o presencial" }
       if (!esHora(b.hora_inicio) || !esHora(b.hora_fin) || aMinutos(b.hora_fin) <= aMinutos(b.hora_inicio))
         return { ok: false, error: "Revisá los horarios: la hora de fin debe ser posterior al inicio" }
     }
@@ -284,7 +297,40 @@ export async function guardarDisponibilidad(
       if (errIns) return { ok: false, error: "No se pudo guardar" }
     }
     revalidar()
+    revalidatePath("/dashboard/personal/asesoramiento")
     return { ok: true, mensaje: "Horarios guardados" }
+  } catch (e) {
+    return error(e)
+  }
+}
+
+/** El profesional (o un admin) abre o cierra su agenda para reservas de clientes. */
+export async function cambiarAgendaAbierta(profesionalId: string, abierta: boolean): Promise<Resultado> {
+  try {
+    const acceso = await obtenerAcceso()
+    if (!acceso.user || !puedeGestionar(acceso, profesionalId)) return { ok: false, error: "No autorizado" }
+    if (typeof abierta !== "boolean") return { ok: false, error: "Valor inválido" }
+
+    const db = createAdminClient()
+    if (abierta) {
+      const { count } = await db
+        .from("asesoria_disponibilidad")
+        .select("id", { count: "exact", head: true })
+        .eq("profesional_id", profesionalId)
+      if (!count) return { ok: false, error: "Primero cargá y guardá al menos un horario" }
+    }
+
+    const { error: err } = await db
+      .from("asesoria_profesionales")
+      .update({ activo: abierta, updated_at: new Date().toISOString() })
+      .eq("id", profesionalId)
+    if (err) return { ok: false, error: "No se pudo actualizar" }
+    revalidar()
+    revalidatePath("/dashboard/personal/asesoramiento")
+    return {
+      ok: true,
+      mensaje: abierta ? "Agenda abierta: los clientes ya pueden reservar" : "Agenda cerrada: no recibirás reservas nuevas",
+    }
   } catch (e) {
     return error(e)
   }

@@ -14,6 +14,7 @@ import {
 import useSWR from "swr"
 import type { AreaConfig, Modalidad, Profesional } from "@/lib/asesoramiento/areas-config"
 import { obtenerTurnosLibres } from "@/app/asesorias/actions"
+import type { AgendaPublica } from "@/lib/asesorias/tipos"
 
 export interface AgendamientoSeleccion {
   area: AreaConfig
@@ -36,8 +37,8 @@ interface AgendamientoPanelProps {
   profesionales: Profesional[]
   onSelectProfesional: (p: Profesional) => void
   onConfirm: (seleccion: AgendamientoSeleccion) => void
-  /** IDs de profesionales con agenda habilitada. */
-  reservables: string[]
+  /** Profesionales con agenda abierta y sus días por modalidad. */
+  agendas: Record<string, AgendaPublica>
 }
 
 function aFechaLocal(d: Date): string {
@@ -71,7 +72,7 @@ export function AgendamientoPanel({
   profesionales,
   onSelectProfesional,
   onConfirm,
-  reservables,
+  agendas,
 }: AgendamientoPanelProps) {
   const [modalidad, setModalidad] = useState<Modalidad>("online")
   const [servicioId, setServicioId] = useState<string>(area.servicios[0]?.id ?? "")
@@ -103,18 +104,35 @@ export function AgendamientoPanel({
     .map((id) => area.temas.find((t) => t.id === id))
     .filter(Boolean) as { id: string; label: string }[]
 
+  const agenda = profesional ? agendas[profesional.id] : undefined
+  const profReservable = Boolean(agenda && (agenda.dias.online.length || agenda.dias.presencial.length))
+  const diasConAgenda = agenda?.dias[modalidad] ?? []
+  const diaDisponible = (d: Date) => d >= today && (!profReservable || diasConAgenda.includes(d.getDay()))
+  const hayDiasEnSemana = dias.some(diaDisponible)
+
+  // Al cambiar de profesional, modalidad o semana, saltamos al primer día con agenda.
+  const claveDias = diasConAgenda.join(",")
+  useEffect(() => {
+    if (!profReservable) return
+    const actual = dias[selectedDayIdx]
+    if (actual && diaDisponible(actual)) return
+    const primero = dias.findIndex(diaDisponible)
+    if (primero >= 0) setSelectedDayIdx(primero)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profesional?.id, modalidad, weekStart, claveDias, profReservable])
+
   const fechaLocal = dias[selectedDayIdx] ? aFechaLocal(dias[selectedDayIdx]) : ""
-  const profReservable = profesional ? reservables.includes(profesional.id) : false
+  const diaSeleccionadoOk = Boolean(dias[selectedDayIdx] && diaDisponible(dias[selectedDayIdx]))
   const { data: horarios, isLoading: cargandoHorarios } = useSWR(
-    profesional && profReservable && fechaLocal && dias[selectedDayIdx] >= today
-      ? ["turnos", profesional.id, fechaLocal]
+    profesional && profReservable && fechaLocal && diaSeleccionadoOk
+      ? ["turnos", profesional.id, fechaLocal, modalidad]
       : null,
-    ([, id, fecha]) => obtenerTurnosLibres(id, fecha),
+    ([, id, fecha, mod]) => obtenerTurnosLibres(id, fecha, mod as Modalidad),
   )
 
   useEffect(() => {
     setSelectedTime("")
-  }, [profesional?.id, fechaLocal])
+  }, [profesional?.id, fechaLocal, modalidad])
 
   const puedeConfirmar = Boolean(
     profesional && profReservable && servicioId && selectedTime && horarios?.includes(selectedTime),
@@ -293,21 +311,30 @@ export function AgendamientoPanel({
         <div className="grid grid-cols-7 gap-1">
           {dias.map((dia, idx) => {
             const active = idx === selectedDayIdx
-            const isPast = dia < today
+            const disponible = diaDisponible(dia)
+            const conAgenda = profReservable && disponible
             return (
               <button
                 key={idx}
                 type="button"
-                disabled={isPast}
+                disabled={!disponible}
+                aria-pressed={active}
+                aria-label={`${dia.toLocaleDateString("es-PY", { weekday: "long", day: "numeric", month: "long" })}${
+                  disponible ? "" : ", sin horarios"
+                }`}
                 onClick={() => setSelectedDayIdx(idx)}
                 className={cn(
-                  "flex flex-col items-center rounded-md py-1.5 text-xs transition-all",
+                  "flex flex-col items-center gap-0.5 rounded-md py-1.5 text-xs transition-all",
                   active ? cn(area.theme.bg, "text-white") : "text-slate-600 hover:bg-slate-100",
-                  isPast && "opacity-30 cursor-not-allowed hover:bg-transparent",
+                  !disponible && "opacity-30 cursor-not-allowed hover:bg-transparent",
                 )}
               >
                 <span className="text-[10px]">{DIAS_SEMANA[dia.getDay()]}</span>
                 <span className="font-semibold">{dia.getDate()}</span>
+                <span
+                  className={cn("size-1 rounded-full", conAgenda ? (active ? "bg-white" : area.theme.bg) : "bg-transparent")}
+                  aria-hidden="true"
+                />
               </button>
             )
           })}
@@ -323,6 +350,19 @@ export function AgendamientoPanel({
         <p className="mb-5 rounded-md border border-dashed border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-700">
           Este profesional todavía no habilitó su agenda.
         </p>
+      ) : !hayDiasEnSemana ? (
+        <div className="mb-5 flex flex-col items-center gap-2 rounded-md border border-dashed border-slate-200 p-3 text-center text-sm text-slate-500">
+          <p>
+            Sin horarios {modalidad === "online" ? "online" : "presenciales"} esta semana.
+          </p>
+          <button
+            type="button"
+            onClick={() => setWeekStart(addDays(weekStart, 7))}
+            className={cn("text-sm font-medium underline underline-offset-2", area.theme.text)}
+          >
+            Ver semana siguiente
+          </button>
+        </div>
       ) : cargandoHorarios ? (
         <p className="mb-5 p-3 text-center text-sm text-slate-500" aria-live="polite">
           Buscando horarios...
